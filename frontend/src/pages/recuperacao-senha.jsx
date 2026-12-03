@@ -1,128 +1,108 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Icone } from '../icones.jsx'
 
-function RecuperacaoSenha() {
+export default function RecuperacaoSenha() {
+  const [email, setEmail] = useState('')
+  const [enviado, setEnviado] = useState(false)
+  const [erro, setErro] = useState('')
+
+  function handleSubmit(event) {
+    event.preventDefault()
+    setErro('')
+
+    if (!email.trim() || !email.includes('@')) {
+      setErro('Informe um e-mail válido para registrar a orientação.')
+      return
+    }
+
+    setEnviado(true)
+  }
+
   return (
-    <main className="bg-slate-100 font-sans antialiased">
-      <div id="geral" className="flex min-h-screen">
-
-        {/* Painel Esquerdo */}
-        <div
-          id="painelEsquerda"
-          className="hidden lg:flex flex-col gap-8 justify-center items-center w-1/2 p-12 bg-blue-950 text-white border-r border-blue-900"
-        >
-          <div className="w-full max-w-md flex flex-col gap-8">
-
-            <div id="logo" className="flex flex-col gap-0.5">
-              <p className="text-xl font-bold tracking-wide text-white">
-                FabLab Manager
-              </p>
-
-              <p className="text-xs font-semibold text-blue-300 uppercase tracking-wider">
-                SENAI — SISTEMA DE GESTÃO
-              </p>
-            </div>
-
-            <div id="infoEsq" className="flex flex-col gap-5">
-              <p className="text-3xl font-bold text-white leading-tight">
-                Recuperação de Acesso
-              </p>
-
-              <p className="text-blue-200 text-sm leading-relaxed">
-                Esqueceu a sua palavra-passe? Não se preocupe. Introduza o seu
-                e-mail institucional para redefinir as suas credenciais em
-                segurança.
-              </p>
-
-              <ul className="flex flex-col gap-3 text-sm text-blue-100 mt-2">
-                <li className="flex items-center gap-3">
-                  <span aria-hidden="true" className="bg-blue-900/80 p-1.5 rounded text-blue-300 text-xs">
-                    <Icone nome="cadeado" className="w-4 h-4" />
-                  </span>
-                  Processo seguro de redefinição
-                </li>
-
-                <li className="flex items-center gap-3">
-                  <span aria-hidden="true" className="bg-blue-900/80 p-1.5 rounded text-blue-300 text-xs">
-                    <Icone nome="email" className="w-4 h-4" />
-                  </span>
-                  Instruções enviadas para o e-mail institucional
-                </li>
-              </ul>
-            </div>
-
-          </div>
+    <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 text-slate-800 font-sans antialiased">
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 flex flex-col gap-4">
+        <div className="flex flex-col gap-0.5 border-b border-slate-100 pb-3">
+          <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">
+            ACESSO DO LABORATÓRIO
+          </p>
+          <h1 className="text-xl font-bold text-slate-900">
+            Recuperação de senha
+          </h1>
+          <p className="text-xs text-slate-500">
+            A redefinição de senha é realizada pela coordenação ou administração do FabLab.
+          </p>
         </div>
 
-        {/* Painel Direito */}
-        <div
-          id="painelDireita"
-          className="w-full lg:w-1/2 min-h-screen bg-slate-50 p-6 md:p-12 flex flex-col justify-center items-center"
-        >
-          <div className="w-full max-w-sm space-y-6">
+        {erro && (
+          <p
+            role="alert"
+            className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-100 rounded-xl p-3"
+          >
+            {erro}
+          </p>
+        )}
 
-            <div id="textoIntro">
-              <h1 className="text-2xl font-bold text-slate-900">
-                Recuperar senha
-              </h1>
-
-              <p className="text-xs text-slate-500 mt-1">
-                Informe o seu e-mail cadastrado para receber as instruções.
-              </p>
-            </div>
-
-            {/* Formulário */}
-            <form
-              id="formulario"
-              action="/login"
-              method="GET"
-              className="space-y-4"
+        {enviado ? (
+          <div className="flex flex-col gap-4">
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 flex flex-col gap-1"
             >
-              <div className="flex flex-col gap-1">
-                <label
-                  htmlFor="txtemail"
-                  className="text-xs font-semibold text-slate-700"
-                >
-                  E-mail institucional
-                </label>
-
-                <input
-                  type="email"
-                  id="txtemail"
-                  name="email"
-                  autoComplete="email"
-                  required
-                  placeholder="usuario@aluno.senai.br"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors shadow-sm cursor-pointer"
-              >
-                Enviar instruções
-              </button>
-            </form>
-
-            <div className="text-center pt-4 border-t border-slate-200 mt-4">
-              <p className="text-xs text-slate-600">
-                Lembrou-se da senha?{' '}
-                <Link
-                  to="/login"
-                  className="text-blue-600 hover:underline font-semibold"
-                >
-                  Voltar para o Login
-                </Link>
+              <p className="font-bold">Procure a coordenação do FabLab</p>
+              <p>
+                Informe o e-mail <strong>{email.trim()}</strong> a um administrador para solicitar a redefinição de senha.
               </p>
             </div>
 
+            <button
+              type="button"
+              onClick={() => {
+                setEnviado(false)
+                setEmail('')
+              }}
+              className="w-full rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              Informar outro e-mail
+            </button>
           </div>
-        </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="campoEmailRecuperacao"
+                className="text-xs font-semibold text-slate-700"
+              >
+                E-mail cadastrado
+              </label>
+              <input
+                id="campoEmailRecuperacao"
+                type="email"
+                value={email}
+                onChange={event => setEmail(event.target.value)}
+                required
+                placeholder="nome@instituicao.edu.br"
+                className="w-full border border-slate-200 rounded-lg p-2 text-xs text-slate-800 placeholder:text-slate-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
 
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-4 py-2.5 transition-colors"
+            >
+              Ver orientação de redefinição
+            </button>
+          </form>
+        )}
+
+        <div className="pt-3 border-t border-slate-100 text-center">
+          <Link
+            to="/login"
+            className="text-xs font-semibold text-blue-600 hover:underline"
+          >
+            Voltar para o login
+          </Link>
+        </div>
       </div>
-    </main>
+    </div>
   )
 }
-
-export default RecuperacaoSenha

@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { api } from '../api.js'
+import { usePerfil } from '../perfilcontext.jsx'
 import { Icone } from '../icones.jsx'
 
 const TIPOS_NOTIFICACAO = {
@@ -14,46 +16,155 @@ const TIPOS_NOTIFICACAO = {
     cor: 'bg-amber-50 text-amber-700',
     link: '/reservas',
     textoLink: 'Ver reservas'
+  },
+  manutencao: {
+    icone: 'alerta',
+    cor: 'bg-rose-50 text-rose-700',
+    link: '/manutencao',
+    textoLink: 'Ver manutenções'
   }
 }
 
-function Notificacoes() {
-  const [notificacoes, setNotificacoes] = useState([
-    {
-      id: 1,
-      tipo: 'estoque',
-      titulo: 'Estoque crítico: PLA Branco 1.75mm',
-      texto: 'Restam apenas 120 g. Solicite reposição.',
-      hora: 'Há 10 min',
-      lida: false
-    },
-    {
-      id: 2,
-      tipo: 'conflito',
-      titulo: 'Conflito de reserva: Ender 5 Plus',
-      texto: 'Dois agendamentos para hoje às 14h. Ajuste um dos horários.',
-      hora: 'Há 1 h',
-      lida: false
-    },
-    {
-      id: 3,
-      tipo: 'estoque',
-      titulo: 'Estoque crítico: Placa MDF 3mm',
-      texto: 'Restam apenas 2 un.',
-      hora: 'Há 3 h',
-      lida: false
-    },
-    {
-      id: 4,
-      tipo: 'conflito',
-      titulo: 'Conflito de reserva: Laser Cutter K40',
-      texto: 'Existe uma reserva em uma máquina em manutenção.',
-      hora: 'Ontem',
-      lida: true
-    }
-  ])
+// Abreviações das unidades guardadas no banco
+const UNIDADES = {
+  unidade: 'un.',
+  grama: 'g',
+  metro: 'm',
+  mililitro: 'ml'
+}
 
+function formatarNumero(valor) {
+  return Number(valor).toLocaleString('pt-BR', { maximumFractionDigits: 3 })
+}
+
+function formatarHora(valor) {
+  return new Date(valor).toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+// As notificações são calculadas a partir dos dados do sistema.
+// Cada uma tem um id estável para lembrar quais já foram lidas.
+function montarNotificacoes({ insumos, reservas, equipamentos, manutencoes }, agora) {
+  const lista = []
+
+  insumos
+    .filter(i => Number(i.quantidade_livre) <= Number(i.estoque_minimo))
+    .forEach(i => {
+      const unidade = UNIDADES[i.unidade] ?? i.unidade
+
+      lista.push({
+        id: `estoque-${i.id}`,
+        tipo: 'estoque',
+        titulo: `Estoque crítico: ${i.nome}`,
+        texto: `Restam apenas ${formatarNumero(i.quantidade_livre)} ${unidade}. Solicite reposição.`,
+        hora: 'Situação atual'
+      })
+    })
+
+  // Reserva confirmada em máquina que está em manutenção
+  const emManutencao = new Set(
+    equipamentos.filter(e => e.status === 'manutencao').map(e => e.id)
+  )
+
+  reservas
+    .filter(
+      r =>
+        r.status === 'confirmada' &&
+        Date.parse(r.fim) >= agora &&
+        emManutencao.has(r.equipamento_id)
+    )
+    .forEach(r => {
+      lista.push({
+        id: `conflito-${r.id}`,
+        tipo: 'conflito',
+        titulo: `Conflito de reserva: ${r.equipamento_nome}`,
+        texto: `Existe uma reserva em uma máquina em manutenção (${new Date(r.inicio).toLocaleDateString('pt-BR')}, ${formatarHora(r.inicio)}).`,
+        hora: new Date(r.inicio).toLocaleDateString('pt-BR')
+      })
+    })
+
+  manutencoes
+    .filter(
+      m =>
+        m.status === 'aberta' ||
+        m.status === 'em_andamento' ||
+        (m.status === 'agendada' &&
+          m.agendada_para &&
+          Date.parse(m.agendada_para) < agora)
+    )
+    .forEach(m => {
+      lista.push({
+        id: `manutencao-${m.id}`,
+        tipo: 'manutencao',
+        titulo:
+          m.status === 'agendada'
+            ? `Manutenção atrasada: ${m.equipamento_nome}`
+            : `Manutenção em aberto: ${m.equipamento_nome}`,
+        texto: m.descricao || `Manutenção ${m.tipo} ainda não concluída.`,
+        hora: new Date(m.criado_em).toLocaleDateString('pt-BR')
+      })
+    })
+
+  return lista
+}
+
+function Notificacoes() {
+  const { usuario } = usePerfil()
+
+  const [itens, setItens] = useState([])
+  const [carregando, setCarregando] = useState(true)
+  const [erroCarga, setErroCarga] = useState('')
   const [filtro, setFiltro] = useState('')
+
+  // Guarda neste navegador quais alertas já foram marcados como lidos.
+  const chaveLidas = `fablab:notificacoes-lidas:${usuario?.id}`
+
+  const [lidas, setLidas] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(chaveLidas)) ?? []
+    } catch {
+      return []
+    }
+  })
+
+  useEffect(() => {
+    let ativo = true
+
+    Promise.all([
+      api('/inventario'),
+      api('/reservas'),
+      api('/equipamentos'),
+      api('/manutencoes')
+    ])
+      .then(([insumos, reservas, equipamentos, manutencoes]) => {
+        if (!ativo) return
+
+        setItens(
+          montarNotificacoes(
+            { insumos, reservas, equipamentos, manutencoes },
+            Date.now()
+          )
+        )
+        setErroCarga('')
+      })
+      .catch(err => {
+        if (ativo) setErroCarga(err.message)
+      })
+      .finally(() => {
+        if (ativo) setCarregando(false)
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [])
+
+  const notificacoes = itens.map(item => ({
+    ...item,
+    lida: lidas.includes(item.id)
+  }))
 
   const naoLidas = notificacoes.filter(
     (notificacao) => !notificacao.lida
@@ -64,12 +175,17 @@ function Notificacoes() {
   )
 
   function marcarTodasComoLidas() {
-    setNotificacoes((notificacoesAtuais) =>
-      notificacoesAtuais.map((notificacao) => ({
-        ...notificacao,
-        lida: true
-      }))
+    const todas = Array.from(
+      new Set([...lidas, ...itens.map(item => item.id)])
     )
+
+    setLidas(todas)
+
+    try {
+      localStorage.setItem(chaveLidas, JSON.stringify(todas))
+    } catch {
+      // Sem armazenamento disponível: os alertas ficam lidos só nesta visita.
+    }
   }
 
   return (
@@ -87,9 +203,11 @@ function Notificacoes() {
           </h1>
 
           <p role="status" className="text-xs text-slate-500">
-            {naoLidas === 0
-              ? 'Tudo em dia.'
-              : `${naoLidas} alerta(s) não lido(s).`}
+            {carregando
+              ? 'Carregando alertas...'
+              : naoLidas === 0
+                ? 'Tudo em dia.'
+                : `${naoLidas} alerta(s) não lido(s).`}
           </p>
         </div>
 
@@ -115,8 +233,15 @@ function Notificacoes() {
           <option value="">Todos os alertas</option>
           <option value="estoque">Estoque crítico</option>
           <option value="conflito">Conflito de reserva</option>
+          <option value="manutencao">Manutenção</option>
         </select>
       </div>
+
+      {erroCarga && (
+        <p role="alert" className="text-xs text-red-600 font-medium">
+          Não foi possível carregar os alertas: {erroCarga}
+        </p>
+      )}
 
       {/* Lista de notificações */}
       <div className="flex flex-col gap-3">
@@ -177,7 +302,7 @@ function Notificacoes() {
           })
         ) : (
           <p className="text-sm text-slate-500 text-center py-10">
-            Nenhum alerta por aqui.
+            {carregando ? 'Carregando...' : 'Nenhum alerta por aqui.'}
           </p>
         )}
       </div>

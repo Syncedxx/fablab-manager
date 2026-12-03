@@ -8,24 +8,41 @@ const PERFIS = {
   administrador: 'Administrador(a)'
 }
 
+function obterIniciais(nome) {
+  if (!nome || typeof nome !== 'string') return 'US'
+  const partes = nome.trim().split(/\s+/).filter(Boolean)
+  if (partes.length === 0) return 'US'
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase()
+  return `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase()
+}
+
 // aberto: se o menu está aberto | aoNavegar: roda ao clicar num item | aoFechar: fecha o menu
 export default function Sidebar({ aberto, aoNavegar, aoFechar }) {
-  const { perfil, sair } = usePerfil()
+  const { usuario, perfil, sair } = usePerfil()
+
+  const nomeExibido = usuario?.nome?.trim() || 'Usuário'
+  const iniciais = obterIniciais(nomeExibido)
 
   const itens = [
     ['grafico', 'Visão Geral', `/dashboard-${perfil}`],
     ['pacote', 'Inventário', '/inventario'],
     ['ferramenta', 'Equipamentos', '/equipamentos'],
-    ['calendario', 'Reservas', '/reservas']
+    ['calendario', 'Reservas', '/reservas'],
+    ['documento', 'Projetos', '/projetos'],
+    ['documento', 'Turmas', '/turmas'],
+    ['manutencao', 'Manutenção', '/manutencao']
   ]
 
   if (perfil !== 'aluno') {
     itens.push(['documento', 'Requisições', '/pedidos'])
+    itens.push(['grafico', 'Relatórios', '/relatorios'])
   }
 
   itens.push(['sino', 'Notificações', '/notificacoes'])
+  itens.push(['documento', 'LGPD', '/privacidade-lgpd'])
 
   if (perfil === 'administrador') {
+    itens.push(['documento', 'Auditoria', '/auditoria'])
     itens.push(['usuarios', 'Usuários', '/usuarios'])
   }
 
@@ -106,23 +123,23 @@ export default function Sidebar({ aberto, aoNavegar, aoFechar }) {
             aria-hidden="true"
             className="w-10 h-10 rounded-full bg-blue-200 text-slate-900 text-sm font-bold flex items-center justify-center shrink-0"
           >
-            EX
+            {iniciais}
           </div>
 
           <div className="flex flex-col min-w-0">
             <strong className="text-sm font-semibold text-white truncate">
-              Nome Exemplo
+              {nomeExibido}
             </strong>
 
             <small className="text-xs text-slate-400 truncate">
-              {PERFIS[perfil]}
+              {PERFIS[perfil] || perfil}
             </small>
           </div>
 
           <button
             type="button"
             onClick={sair}
-            className="col-span-2 flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white transition-colors py-1.5"
+            className="col-span-2 flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white transition-colors py-1.5 cursor-pointer"
           >
             <Icone nome="sair" className="w-4 h-4" />
             Sair da conta

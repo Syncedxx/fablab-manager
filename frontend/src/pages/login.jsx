@@ -1,29 +1,54 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePerfil } from '../perfilcontext.jsx'
+import { api } from '../api.js'
 import { Icone } from '../icones.jsx'
 
+// ACESSO DE DEMONSTRAÇÃO
+// Os atalhos só aparecem se existir VITE_DEMO_SENHA no arquivo frontend/.env.local
+// (esse arquivo não vai para o GitHub). Na Vercel a variável não existe,
+// então o site publicado não mostra os atalhos.
+// Troque os e-mails abaixo por contas que existam no banco com o perfil indicado.
+const SENHA_DEMO = import.meta.env.VITE_DEMO_SENHA
+
+const CONTAS_DEMO = [
+  { perfil: 'aluno', rotulo: 'Aluno', email: 'joao@fablab.com' },
+  { perfil: 'instrutor', rotulo: 'Professor', email: 'carla@fablab.com' },
+  { perfil: 'administrador', rotulo: 'Administrador', email: 'admin@fablab.com' }
+]
+
 export default function Login() {
-  const [perfilSelecionado, setPerfilSelecionado] = useState('aluno')
+  const [email, setEmail] = useState('')
+  const [senha, setSenha] = useState('')
+  const [erro, setErro] = useState('')
+  const [carregando, setCarregando] = useState(false)
 
   const { entrar } = usePerfil()
   const navigate = useNavigate()
 
-  function entrarComo(perfil) {
-    entrar(perfil)
-    navigate(`/dashboard-${perfil}`)
+  // Faz o login de verdade na API e guarda o token
+  async function autenticar(emailLogin, senhaLogin) {
+    setErro('')
+    setCarregando(true)
+
+    try {
+      const dados = await api('/auth/login', {
+        method: 'POST',
+        body: { email: emailLogin, senha: senhaLogin }
+      })
+
+      entrar(dados.token, dados.usuario)
+      navigate(`/dashboard-${dados.usuario.perfil}`)
+    } catch (err) {
+      setErro(err.message)
+    } finally {
+      setCarregando(false)
+    }
   }
 
   function entrarNoSistema(ev) {
     ev.preventDefault()
-
-    const perfis = {
-      aluno: 'aluno',
-      professor: 'instrutor',
-      admin: 'administrador'
-    }
-
-    entrarComo(perfis[perfilSelecionado])
+    autenticar(email, senha)
   }
 
   return (
@@ -117,7 +142,7 @@ export default function Login() {
               </h1>
 
               <p className="text-xs text-slate-500 mt-1">
-                Selecione seu perfil e insira suas credenciais.
+                Insira seu e-mail e senha para entrar.
               </p>
             </div>
 
@@ -127,67 +152,6 @@ export default function Login() {
               className="space-y-4"
               onSubmit={entrarNoSistema}
             >
-
-              <fieldset>
-                <legend className="titulo-opcao text-xs font-semibold text-slate-700 mb-2">
-                  Perfil de acesso
-                </legend>
-
-                <div className="campos-perfil relative grid grid-cols-3 gap-1.5 bg-slate-200/80 p-1 rounded-xl">
-
-                  <input
-                    type="radio"
-                    id="aluno"
-                    name="tipo_usuario"
-                    value="aluno"
-                    checked={perfilSelecionado === 'aluno'}
-                    onChange={(ev) => setPerfilSelecionado(ev.target.value)}
-                    className="sr-only peer/aluno"
-                  />
-
-                  <label
-                    htmlFor="aluno"
-                    className="text-center py-2 text-xs font-semibold text-slate-600 rounded-lg cursor-pointer peer-checked/aluno:bg-blue-600 peer-checked/aluno:text-white peer-checked/aluno:shadow-sm peer-focus-visible/aluno:ring-2 peer-focus-visible/aluno:ring-blue-900 peer-focus-visible/aluno:ring-offset-1 transition-all"
-                  >
-                    Aluno
-                  </label>
-
-                  <input
-                    type="radio"
-                    id="professor"
-                    name="tipo_usuario"
-                    value="professor"
-                    checked={perfilSelecionado === 'professor'}
-                    onChange={(ev) => setPerfilSelecionado(ev.target.value)}
-                    className="sr-only peer/prof"
-                  />
-
-                  <label
-                    htmlFor="professor"
-                    className="text-center py-2 text-xs font-semibold text-slate-600 rounded-lg cursor-pointer peer-checked/prof:bg-blue-600 peer-checked/prof:text-white peer-checked/prof:shadow-sm peer-focus-visible/prof:ring-2 peer-focus-visible/prof:ring-blue-900 peer-focus-visible/prof:ring-offset-1 transition-all"
-                  >
-                    Professor
-                  </label>
-
-                  <input
-                    type="radio"
-                    id="admin"
-                    name="tipo_usuario"
-                    value="admin"
-                    checked={perfilSelecionado === 'admin'}
-                    onChange={(ev) => setPerfilSelecionado(ev.target.value)}
-                    className="sr-only peer/admin"
-                  />
-
-                  <label
-                    htmlFor="admin"
-                    className="text-center py-2 text-xs font-semibold text-slate-600 rounded-lg cursor-pointer peer-checked/admin:bg-blue-600 peer-checked/admin:text-white peer-checked/admin:shadow-sm peer-focus-visible/admin:ring-2 peer-focus-visible/admin:ring-blue-900 peer-focus-visible/admin:ring-offset-1 transition-all"
-                  >
-                    Administrador
-                  </label>
-
-                </div>
-              </fieldset>
 
               <div className="campos flex flex-col gap-1">
                 <label
@@ -203,6 +167,9 @@ export default function Login() {
                   name="email"
                   autoComplete="email"
                   placeholder="usuario@aluno.senai.br"
+                  value={email}
+                  onChange={(ev) => setEmail(ev.target.value)}
+                  required
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
                 />
               </div>
@@ -230,15 +197,25 @@ export default function Login() {
                   name="senha"
                   autoComplete="current-password"
                   placeholder="••••••••"
+                  value={senha}
+                  onChange={(ev) => setSenha(ev.target.value)}
+                  required
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
                 />
               </div>
 
+              {erro && (
+                <p role="alert" className="text-xs text-red-600 font-medium">
+                  {erro}
+                </p>
+              )}
+
               <button
                 type="submit"
-                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors shadow-sm cursor-pointer"
+                disabled={carregando}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors shadow-sm cursor-pointer disabled:opacity-60"
               >
-                Entrar no sistema
+                {carregando ? 'Entrando...' : 'Entrar no sistema'}
               </button>
 
             </form>
@@ -254,49 +231,37 @@ export default function Login() {
                 </Link>
               </p>
 
-              {/* Atalhos Demo */}
-              <div
-                id="demonstracao"
-                role="group"
-                aria-labelledby="tituloDemonstracao"
-                className="border border-slate-200 rounded-xl p-3 text-center bg-white"
-              >
-                <p
-                  id="tituloDemonstracao"
-                  className="text-[10px] font-bold text-slate-500 tracking-wider mb-2 uppercase"
+              {/* Atalhos Demo (só aparecem com VITE_DEMO_SENHA configurada) */}
+              {SENHA_DEMO && (
+                <div
+                  id="demonstracao"
+                  role="group"
+                  aria-labelledby="tituloDemonstracao"
+                  className="border border-slate-200 rounded-xl p-3 text-center bg-white"
                 >
-                  ACESSO DE DEMONSTRAÇÃO
-                </p>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => entrarComo('aluno')}
-                    aria-label="Entrar como Aluno (demonstração)"
-                    className="py-1.5 px-2 text-xs text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg font-medium transition-colors border border-blue-100"
+                  <p
+                    id="tituloDemonstracao"
+                    className="text-[10px] font-bold text-slate-500 tracking-wider mb-2 uppercase"
                   >
-                    Aluno
-                  </button>
+                    ACESSO DE DEMONSTRAÇÃO
+                  </p>
 
-                  <button
-                    type="button"
-                    onClick={() => entrarComo('instrutor')}
-                    aria-label="Entrar como Professor (demonstração)"
-                    className="py-1.5 px-2 text-xs text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg font-medium transition-colors border border-blue-100"
-                  >
-                    Professor
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => entrarComo('administrador')}
-                    aria-label="Entrar como Administrador (demonstração)"
-                    className="py-1.5 px-2 text-xs text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg font-medium transition-colors border border-blue-100"
-                  >
-                    Administrador
-                  </button>
+                  <div className="grid grid-cols-3 gap-2">
+                    {CONTAS_DEMO.map((conta) => (
+                      <button
+                        key={conta.perfil}
+                        type="button"
+                        disabled={carregando}
+                        onClick={() => autenticar(conta.email, SENHA_DEMO)}
+                        aria-label={`Entrar como ${conta.rotulo} (demonstração)`}
+                        className="py-1.5 px-2 text-xs text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg font-medium transition-colors border border-blue-100 disabled:opacity-60"
+                      >
+                        {conta.rotulo}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Política de Privacidade */}
               <p className="text-[10px] text-slate-500 mt-4">

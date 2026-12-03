@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from '../api.js'
+import { usePerfil } from '../perfilcontext.jsx'
 import { Icone } from '../icones.jsx'
 
 const PERFIS = {
@@ -29,43 +31,16 @@ function obterIniciais(nome) {
 }
 
 function Usuarios() {
-  const [usuarios, setUsuarios] = useState([
-    {
-      id: 1,
-      nome: 'Ana Souza',
-      email: 'ana.souza@senai.br',
-      perfil: 'aluno',
-      ativo: true
-    },
-    {
-      id: 2,
-      nome: 'João Pereira',
-      email: 'joao.pereira@senai.br',
-      perfil: 'aluno',
-      ativo: true
-    },
-    {
-      id: 3,
-      nome: 'Pedro Santos',
-      email: 'pedro.santos@senai.br',
-      perfil: 'aluno',
-      ativo: false
-    },
-    {
-      id: 4,
-      nome: 'Carlos Lima',
-      email: 'carlos.lima@senai.br',
-      perfil: 'instrutor',
-      ativo: true
-    },
-    {
-      id: 5,
-      nome: 'Marina Alves',
-      email: 'marina.alves@senai.br',
-      perfil: 'administrador',
-      ativo: true
-    }
-  ])
+  const { usuario: eu } = usePerfil()
+
+  // Dados que vêm da API
+  const [usuarios, setUsuarios] = useState([])
+  const [carregando, setCarregando] = useState(true)
+  const [erroCarga, setErroCarga] = useState('')
+  const [erroAcao, setErroAcao] = useState('')
+
+  // Muda de valor para pedir os dados de novo depois de uma ação.
+  const [versao, setVersao] = useState(0)
 
   const [busca, setBusca] = useState('')
   const [selecao, setSelecao] = useState('')
@@ -73,13 +48,37 @@ function Usuarios() {
 
   const [nome, setNome] = useState('')
   const [email, setEmail] = useState('')
+  const [senha, setSenha] = useState('')
   const [perfil, setPerfil] = useState('aluno')
-
-  const proximoId = useRef(6)
+  const [erroModal, setErroModal] = useState('')
+  const [enviando, setEnviando] = useState(false)
 
   // Guardam o botão que abre o popup e o primeiro campo dele.
   const botaoAbrirRef = useRef(null)
   const campoNomeRef = useRef(null)
+
+  // Busca os usuários reais quando a tela abre e depois de cada ação.
+  useEffect(() => {
+    let ativo = true
+
+    api('/usuarios')
+      .then(lista => {
+        if (!ativo) return
+
+        setUsuarios(lista)
+        setErroCarga('')
+      })
+      .catch(err => {
+        if (ativo) setErroCarga(err.message)
+      })
+      .finally(() => {
+        if (ativo) setCarregando(false)
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [versao])
 
   // Com o popup aberto: foca o primeiro campo e fecha com Esc.
   // Ao fechar, o foco volta para o botão que abriu.
@@ -117,36 +116,57 @@ function Usuarios() {
     return achou && perfilOk
   })
 
-  function alterarStatus(id) {
-    setUsuarios((usuariosAtuais) =>
-      usuariosAtuais.map((usuario) =>
-        usuario.id === id
-          ? { ...usuario, ativo: !usuario.ativo }
-          : usuario
-      )
-    )
-  }
+  // Ativa ou desativa o acesso pela API.
+  async function alterarStatus(usuario) {
+    setErroAcao('')
 
-  function cadastrarUsuario(event) {
-    event.preventDefault()
-
-    const novoUsuario = {
-      id: proximoId.current++,
-      nome,
-      email,
-      perfil,
-      ativo: true
+    if (usuario.id === eu?.id) {
+      setErroAcao('Você não pode desativar a sua própria conta.')
+      return
     }
 
-    setUsuarios((usuariosAtuais) => [
-      ...usuariosAtuais,
-      novoUsuario
-    ])
+    try {
+      await api(`/usuarios/${usuario.id}`, {
+        method: 'PATCH',
+        body: { ativo: !usuario.ativo }
+      })
 
-    setNome('')
-    setEmail('')
-    setPerfil('aluno')
-    setModalAberto(false)
+      setVersao(atual => atual + 1)
+    } catch (err) {
+      setErroAcao(err.message)
+    }
+  }
+
+  // Cria a conta pela API (aluno, professor ou administrador).
+  async function cadastrarUsuario(event) {
+    event.preventDefault()
+
+    setErroModal('')
+
+    if (senha.length < 8) {
+      setErroModal('A senha precisa ter pelo menos 8 caracteres.')
+      return
+    }
+
+    setEnviando(true)
+
+    try {
+      await api('/usuarios', {
+        method: 'POST',
+        body: { nome, email, senha, perfil }
+      })
+
+      setNome('')
+      setEmail('')
+      setSenha('')
+      setPerfil('aluno')
+      setModalAberto(false)
+      setVersao(atual => atual + 1)
+    } catch (err) {
+      setErroModal(err.message)
+    } finally {
+      setEnviando(false)
+    }
   }
 
   return (
@@ -172,7 +192,10 @@ function Usuarios() {
           <button
             type="button"
             ref={botaoAbrirRef}
-            onClick={() => setModalAberto(true)}
+            onClick={() => {
+              setErroModal('')
+              setModalAberto(true)
+            }}
             className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-xl flex items-center gap-2"
           >
             <Icone nome="mais" className="w-4 h-4" />
@@ -204,6 +227,12 @@ function Usuarios() {
           <option value="administrador">Administrador(a)</option>
         </select>
       </div>
+
+      {(erroCarga || erroAcao) && (
+        <p role="alert" className="text-xs text-red-600 font-medium">
+          {erroCarga || erroAcao}
+        </p>
+      )}
 
       {/* Tabela de usuários */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
@@ -269,7 +298,7 @@ function Usuarios() {
                     <td className="py-4 px-6 text-right">
                       <button
                         type="button"
-                        onClick={() => alterarStatus(usuario.id)}
+                        onClick={() => alterarStatus(usuario)}
                         aria-label={`${usuario.ativo ? 'Desativar' : 'Ativar'} ${usuario.nome}`}
                         className="text-xs font-semibold text-blue-600 hover:underline"
                       >
@@ -285,7 +314,7 @@ function Usuarios() {
                   colSpan={4}
                   className="py-10 text-center text-sm text-slate-500"
                 >
-                  Nenhum usuário encontrado.
+                  {carregando ? 'Carregando...' : 'Nenhum usuário encontrado.'}
                 </td>
               </tr>
             )}
@@ -375,6 +404,26 @@ function Usuarios() {
 
             <div className="flex flex-col gap-1">
               <label
+                htmlFor="campoSenha"
+                className="text-xs font-semibold text-slate-700"
+              >
+                Senha inicial (mínimo de 8 caracteres)
+              </label>
+
+              <input
+                id="campoSenha"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={senha}
+                onChange={(event) => setSenha(event.target.value)}
+                className="w-full border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
                 htmlFor="campoPerfil"
                 className="text-xs font-semibold text-slate-700"
               >
@@ -393,6 +442,12 @@ function Usuarios() {
               </select>
             </div>
 
+            {erroModal && (
+              <p role="alert" className="text-xs text-red-600 font-medium">
+                {erroModal}
+              </p>
+            )}
+
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
@@ -404,9 +459,10 @@ function Usuarios() {
 
               <button
                 type="submit"
-                className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+                disabled={enviando}
+                className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-60"
               >
-                Cadastrar
+                {enviando ? 'Cadastrando...' : 'Cadastrar'}
               </button>
             </div>
           </form>

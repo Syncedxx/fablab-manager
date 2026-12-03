@@ -1,91 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from '../api.js'
 import { Icone } from '../icones.jsx'
 
-const MATERIAIS_INICIAIS = [
-  {
-    id: 1,
-    nome: 'PLA Branco 1.75mm',
-    categoria: 'filamentos',
-    categoriaNome: 'Filamentos',
-    saldo: '120 g',
-    status: 'Crítico'
-  },
-  {
-    id: 2,
-    nome: 'PLA Preto 1.75mm',
-    categoria: 'filamentos',
-    categoriaNome: 'Filamentos',
-    saldo: '850 g',
-    status: 'Disponível'
-  },
-  {
-    id: 3,
-    nome: 'Placa MDF 3mm',
-    categoria: 'madeiras',
-    categoriaNome: 'Madeiras',
-    saldo: '2 un.',
-    status: 'Crítico'
-  },
-  {
-    id: 4,
-    nome: 'Acrílico Transparente 3mm',
-    categoria: 'acrilicos',
-    categoriaNome: 'Acrílicos',
-    saldo: '8 un.',
-    status: 'Disponível'
-  },
-  {
-    id: 5,
-    nome: 'Parafuso M3x10',
-    categoria: 'fixadores',
-    categoriaNome: 'Fixadores',
-    saldo: '450 un.',
-    status: 'Disponível'
-  }
-]
+// Abreviações das unidades guardadas no banco
+const UNIDADES = {
+  unidade: 'un.',
+  grama: 'g',
+  metro: 'm',
+  mililitro: 'ml'
+}
 
-const HISTORICO_INICIAL = [
-  {
-    id: 1,
-    data: '10/11/2026',
-    material: 'PLA Branco 1.75mm',
-    tipo: 'Saída',
-    quantidade: '380 g',
-    origem: 'Projeto Braço Robótico'
-  },
-  {
-    id: 2,
-    data: '09/11/2026',
-    material: 'Parafuso M3x10',
-    tipo: 'Saída',
-    quantidade: '50 un.',
-    origem: 'Projeto Caixa Organizadora'
-  },
-  {
-    id: 3,
-    data: '06/11/2026',
-    material: 'Acrílico Transparente 3mm',
-    tipo: 'Entrada',
-    quantidade: '10 un.',
-    origem: 'Reposição do almoxarifado'
-  },
-  {
-    id: 4,
-    data: '05/11/2026',
-    material: 'Placa MDF 3mm',
-    tipo: 'Saída',
-    quantidade: '4 un.',
-    origem: 'Projeto Luminária'
-  },
-  {
-    id: 5,
-    data: '03/11/2026',
-    material: 'PLA Preto 1.75mm',
-    tipo: 'Entrada',
-    quantidade: '1000 g',
-    origem: 'Reposição do almoxarifado'
-  }
-]
+// Como cada tipo de movimentação do banco aparece na tabela
+const TIPOS_MOVIMENTACAO = {
+  entrada: { rotulo: 'Entrada', ehEntrada: true },
+  devolucao: { rotulo: 'Devolução', ehEntrada: true },
+  ajuste_entrada: { rotulo: 'Ajuste (+)', ehEntrada: true },
+  entrega: { rotulo: 'Saída', ehEntrada: false },
+  ajuste_saida: { rotulo: 'Ajuste (-)', ehEntrada: false },
+  estorno: { rotulo: 'Estorno', ehEntrada: false }
+}
 
 // Remove acentos e transforma o texto em minúsculas.
 function simplificarTexto(texto) {
@@ -95,24 +28,82 @@ function simplificarTexto(texto) {
     .toLowerCase()
 }
 
+// O banco devolve números como texto ("8.000"); aqui vira "8".
+function formatarNumero(valor) {
+  return Number(valor).toLocaleString('pt-BR', { maximumFractionDigits: 3 })
+}
+
+// Transforma um insumo da API no formato usado na tela.
+// Crítico = o que está livre é menor ou igual ao estoque mínimo.
+function prepararMaterial(item) {
+  const livre = Number(item.quantidade_livre)
+  const minimo = Number(item.estoque_minimo)
+
+  return {
+    id: item.id,
+    nome: item.nome,
+    categoria: item.categoria,
+    unidade: item.unidade,
+    saldo: `${formatarNumero(livre)} ${UNIDADES[item.unidade] ?? item.unidade}`,
+    status: livre <= minimo ? 'Crítico' : 'Disponível'
+  }
+}
+
 function Inventario() {
-  const [materiais] = useState(MATERIAIS_INICIAIS)
+  // Dados que vêm da API
+  const [materiais, setMateriais] = useState([])
+  const [movimentacoes, setMovimentacoes] = useState([])
+  const [projetos, setProjetos] = useState([])
+  const [carregando, setCarregando] = useState(true)
+  const [erroCarga, setErroCarga] = useState('')
+
+  // Busca e filtro
   const [busca, setBusca] = useState('')
   const [categoriaSelecionada, setCategoriaSelecionada] = useState('')
 
+  // Popup de solicitação
   const [modalAberto, setModalAberto] = useState(false)
-
-  const [materialSelecionado, setMaterialSelecionado] = useState(
-    'PLA Branco 1.75mm'
-  )
+  const [materialSelecionado, setMaterialSelecionado] = useState('')
   const [quantidade, setQuantidade] = useState('1')
-  const [projeto, setProjeto] = useState('')
+  const [projetoSelecionado, setProjetoSelecionado] = useState('')
+  const [finalidade, setFinalidade] = useState('')
+  const [erroModal, setErroModal] = useState('')
+  const [enviando, setEnviando] = useState(false)
 
   const [avisoPedido, setAvisoPedido] = useState('')
 
   // Guardam o botão que abre o popup e o primeiro campo dele.
   const botaoAbrirRef = useRef(null)
   const campoMaterialRef = useRef(null)
+
+  // Busca os dados reais quando a tela abre.
+  useEffect(() => {
+    let ativo = true
+
+    Promise.all([
+      api('/inventario'),
+      // O histórico não é essencial: se falhar, a tela abre sem ele.
+      api('/movimentacoes').catch(() => []),
+      api('/projetos')
+    ])
+      .then(([insumos, movs, projs]) => {
+        if (!ativo) return
+
+        setMateriais(insumos.map(prepararMaterial))
+        setMovimentacoes(movs)
+        setProjetos(projs)
+      })
+      .catch(err => {
+        if (ativo) setErroCarga(err.message)
+      })
+      .finally(() => {
+        if (ativo) setCarregando(false)
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [])
 
   // Esconde o aviso de solicitação depois de 6 segundos.
   useEffect(() => {
@@ -148,6 +139,10 @@ function Inventario() {
     }
   }, [modalAberto])
 
+  // Categorias que existem de verdade no banco.
+  const categorias = [...new Set(materiais.map(material => material.categoria))]
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+
   // Identifica os materiais com estoque crítico.
   const materiaisCriticos = materiais.filter(
     material => material.status === 'Crítico'
@@ -156,7 +151,7 @@ function Inventario() {
   // Aplica os filtros de busca e categoria.
   const materiaisFiltrados = materiais.filter(material => {
     const textoMaterial = simplificarTexto(
-      `${material.nome} ${material.categoriaNome} ${material.saldo} ${material.status}`
+      `${material.nome} ${material.categoria} ${material.saldo} ${material.status}`
     )
 
     const textoBusca = simplificarTexto(busca)
@@ -170,27 +165,63 @@ function Inventario() {
     return buscaOk && categoriaOk
   })
 
+  const materialEscolhido = materiais.find(
+    material => String(material.id) === materialSelecionado
+  )
+
   function abrirModal() {
     setModalAberto(true)
   }
 
   function fecharModal() {
     setModalAberto(false)
+    setErroModal('')
   }
 
-  // Registra a solicitação apenas visualmente, como no HTML original.
-  function solicitarMaterial(event) {
+  function limparFormulario() {
+    setMaterialSelecionado('')
+    setQuantidade('1')
+    setProjetoSelecionado('')
+    setFinalidade('')
+  }
+
+  // Envia a requisição de verdade para a API.
+  async function solicitarMaterial(event) {
     event.preventDefault()
 
-    setAvisoPedido(
-      `Solicitação enviada: ${quantidade} x ${materialSelecionado} para o projeto "${projeto}". Acompanhe em Requisições.`
-    )
+    setErroModal('')
+    setEnviando(true)
 
-    setMaterialSelecionado('PLA Branco 1.75mm')
-    setQuantidade('1')
-    setProjeto('')
+    try {
+      await api('/requisicoes', {
+        method: 'POST',
+        body: {
+          projeto_id: Number(projetoSelecionado),
+          finalidade,
+          itens: [
+            {
+              insumo_id: Number(materialSelecionado),
+              qtd_solicitada: Number(quantidade)
+            }
+          ]
+        }
+      })
 
-    fecharModal()
+      const projeto = projetos.find(
+        item => String(item.id) === projetoSelecionado
+      )
+
+      setAvisoPedido(
+        `Solicitação enviada: ${quantidade} x ${materialEscolhido.nome} para o projeto “${projeto.titulo}”. Acompanhe em Requisições.`
+      )
+
+      limparFormulario()
+      fecharModal()
+    } catch (err) {
+      setErroModal(err.message)
+    } finally {
+      setEnviando(false)
+    }
   }
 
   return (
@@ -235,6 +266,16 @@ function Inventario() {
           )}
         </div>
 
+        {/* Erro ao carregar os dados */}
+        {erroCarga && (
+          <p
+            role="alert"
+            className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-100 rounded-xl p-3"
+          >
+            Não foi possível carregar o inventário: {erroCarga}
+          </p>
+        )}
+
         {/* Aviso de estoque crítico */}
         {materiaisCriticos.length > 0 && (
           <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-100 rounded-xl p-3">
@@ -261,10 +302,12 @@ function Inventario() {
             className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-600"
           >
             <option value="">Todas as categorias</option>
-            <option value="filamentos">Filamentos</option>
-            <option value="madeiras">Madeiras</option>
-            <option value="acrilicos">Acrílicos</option>
-            <option value="fixadores">Fixadores</option>
+
+            {categorias.map(categoria => (
+              <option key={categoria} value={categoria}>
+                {categoria}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -283,6 +326,22 @@ function Inventario() {
             </thead>
 
             <tbody className="divide-y divide-slate-100">
+              {carregando && (
+                <tr>
+                  <td colSpan={4} className="py-6 px-6 text-center text-slate-500">
+                    Carregando materiais...
+                  </td>
+                </tr>
+              )}
+
+              {!carregando && materiaisFiltrados.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="py-6 px-6 text-center text-slate-500">
+                    Nenhum material encontrado.
+                  </td>
+                </tr>
+              )}
+
               {materiaisFiltrados.map(material => (
                 <tr
                   key={material.id}
@@ -300,7 +359,7 @@ function Inventario() {
                   </td>
 
                   <td className="py-4 px-6 text-center text-slate-500">
-                    {material.categoriaNome}
+                    {material.categoria}
                   </td>
 
                   <td className="py-4 px-6 text-center font-bold text-slate-800">
@@ -353,40 +412,56 @@ function Inventario() {
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {HISTORICO_INICIAL.map(movimentacao => (
-                  <tr
-                    key={movimentacao.id}
-                    className="hover:bg-slate-50/50"
-                  >
-                    <td className="py-4 px-6 text-slate-500">
-                      {movimentacao.data}
-                    </td>
-
-                    <td className="py-4 px-6 font-semibold text-slate-800">
-                      {movimentacao.material}
-                    </td>
-
-                    <td className="py-4 px-6 text-center">
-                      <span
-                        className={
-                          movimentacao.tipo === 'Saída'
-                            ? 'inline-block px-3 py-1 text-xs font-semibold text-blue-600 bg-blue-50 rounded-full'
-                            : 'inline-block px-3 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-full'
-                        }
-                      >
-                        {movimentacao.tipo}
-                      </span>
-                    </td>
-
-                    <td className="py-4 px-6 text-center font-bold text-slate-800">
-                      {movimentacao.quantidade}
-                    </td>
-
-                    <td className="py-4 px-6 text-right text-slate-500">
-                      {movimentacao.origem}
+                {!carregando && movimentacoes.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-6 px-6 text-center text-slate-500">
+                      Nenhuma movimentação registrada.
                     </td>
                   </tr>
-                ))}
+                )}
+
+                {movimentacoes.map(movimentacao => {
+                  const tipo = TIPOS_MOVIMENTACAO[movimentacao.tipo] ?? {
+                    rotulo: movimentacao.tipo,
+                    ehEntrada: false
+                  }
+
+                  return (
+                    <tr
+                      key={movimentacao.id}
+                      className="hover:bg-slate-50/50"
+                    >
+                      <td className="py-4 px-6 text-slate-500">
+                        {new Date(movimentacao.ocorrido_em).toLocaleDateString('pt-BR')}
+                      </td>
+
+                      <td className="py-4 px-6 font-semibold text-slate-800">
+                        {movimentacao.insumo_nome}
+                      </td>
+
+                      <td className="py-4 px-6 text-center">
+                        <span
+                          className={
+                            tipo.ehEntrada
+                              ? 'inline-block px-3 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-full'
+                              : 'inline-block px-3 py-1 text-xs font-semibold text-blue-600 bg-blue-50 rounded-full'
+                          }
+                        >
+                          {tipo.rotulo}
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-6 text-center font-bold text-slate-800">
+                        {formatarNumero(movimentacao.quantidade)}{' '}
+                        {UNIDADES[movimentacao.unidade] ?? movimentacao.unidade}
+                      </td>
+
+                      <td className="py-4 px-6 text-right text-slate-500">
+                        {movimentacao.projeto || movimentacao.motivo || '-'}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -449,16 +524,17 @@ function Inventario() {
                 id="campoMaterial"
                 ref={campoMaterialRef}
                 value={materialSelecionado}
-                onChange={event =>
-                  setMaterialSelecionado(event.target.value)
-                }
+                onChange={event => setMaterialSelecionado(event.target.value)}
+                required
                 className="w-full border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
               >
-                <option>PLA Branco 1.75mm</option>
-                <option>PLA Preto 1.75mm</option>
-                <option>Placa MDF 3mm</option>
-                <option>Acrílico Transparente 3mm</option>
-                <option>Parafuso M3x10</option>
+                <option value="">Selecione o material</option>
+
+                {materiais.map(material => (
+                  <option key={material.id} value={material.id}>
+                    {material.nome}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -468,12 +544,15 @@ function Inventario() {
                 className="text-xs font-semibold text-slate-700"
               >
                 Quantidade
+                {materialEscolhido &&
+                  ` (${UNIDADES[materialEscolhido.unidade] ?? materialEscolhido.unidade})`}
               </label>
 
               <input
                 id="campoQuantidade"
                 type="number"
-                min="1"
+                min="0.001"
+                step="any"
                 value={quantidade}
                 onChange={event => setQuantidade(event.target.value)}
                 required
@@ -489,15 +568,53 @@ function Inventario() {
                 Projeto
               </label>
 
-              <input
+              <select
                 id="campoProjeto"
-                type="text"
-                value={projeto}
-                onChange={event => setProjeto(event.target.value)}
+                value={projetoSelecionado}
+                onChange={event => setProjetoSelecionado(event.target.value)}
                 required
                 className="w-full border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                <option value="">Selecione o projeto</option>
+
+                {projetos.map(projeto => (
+                  <option key={projeto.id} value={projeto.id}>
+                    {projeto.titulo}
+                  </option>
+                ))}
+              </select>
+
+              {projetos.length === 0 && !carregando && (
+                <p className="text-[11px] text-slate-500">
+                  Nenhum projeto cadastrado ainda. Peça ao instrutor para criar um.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="campoFinalidade"
+                className="text-xs font-semibold text-slate-700"
+              >
+                Finalidade
+              </label>
+
+              <input
+                id="campoFinalidade"
+                type="text"
+                value={finalidade}
+                onChange={event => setFinalidade(event.target.value)}
+                required
+                placeholder="Ex.: protótipo da peça principal"
+                className="w-full border border-slate-200 rounded-lg p-2 text-xs placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
+
+            {erroModal && (
+              <p role="alert" className="text-xs text-red-600 font-medium">
+                {erroModal}
+              </p>
+            )}
 
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
@@ -510,9 +627,10 @@ function Inventario() {
 
               <button
                 type="submit"
-                className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+                disabled={enviando}
+                className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-60"
               >
-                Solicitar
+                {enviando ? 'Enviando...' : 'Solicitar'}
               </button>
             </div>
           </form>

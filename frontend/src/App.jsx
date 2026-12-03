@@ -20,7 +20,13 @@ import RecuperacaoSenha from './pages/recuperacao-senha.jsx'
 import Equipamentos from './pages/equipamentos.jsx'
 import Inventario from './pages/inventario.jsx'
 import Reservas from './pages/reservas.jsx'
+import Manutencao from './pages/manutencao.jsx'
 import Pedidos from './pages/pedidos.jsx'
+import Projetos from './pages/projetos.jsx'
+import Relatorios from './pages/relatorios.jsx'
+import Turmas from './pages/turmas.jsx'
+import Auditoria from './pages/auditoria.jsx'
+import PrivacidadeLGPD from './pages/privacidade-lgpd.jsx'
 import Notificacoes from './pages/notificacoes.jsx'
 import Usuarios from './pages/usuarios.jsx'
 import AcessoNegado from './pages/403.jsx'
@@ -28,6 +34,8 @@ import Privacidade from './pages/privacidade.jsx'
 
 const RESTRITO = {
   '/pedidos': ['instrutor', 'administrador'],
+  '/relatorios': ['instrutor', 'administrador'],
+  '/auditoria': ['administrador'],
   '/usuarios': ['administrador'],
   '/dashboard-aluno': ['aluno'],
   '/dashboard-instrutor': ['instrutor'],
@@ -134,8 +142,14 @@ function App() {
               <Route path="/inventario" element={<Inventario />} />
               <Route path="/equipamentos" element={<Equipamentos />} />
               <Route path="/reservas" element={<Reservas />} />
+              <Route path="/manutencao" element={<Manutencao />} />
               <Route path="/pedidos" element={<Pedidos />} />
+              <Route path="/projetos" element={<Projetos />} />
+              <Route path="/relatorios" element={<Relatorios />} />
+              <Route path="/turmas" element={<Turmas />} />
+              <Route path="/privacidade-lgpd" element={<PrivacidadeLGPD />} />
               <Route path="/notificacoes" element={<Notificacoes />} />
+              <Route path="/auditoria" element={<Auditoria />} />
               <Route path="/usuarios" element={<Usuarios />} />
             </Route>
           </Route>

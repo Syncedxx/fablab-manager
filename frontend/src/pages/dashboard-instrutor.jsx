@@ -1,25 +1,139 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { api } from '../api.js'
+import { usePerfil } from '../perfilcontext.jsx'
 import { Icone } from '../icones.jsx'
 
+// Abreviações das unidades guardadas no banco
+const UNIDADES = {
+  unidade: 'un.',
+  grama: 'g',
+  metro: 'm',
+  mililitro: 'ml'
+}
+
+function formatarNumero(valor) {
+  return Number(valor).toLocaleString('pt-BR', { maximumFractionDigits: 3 })
+}
+
+function codigoPedido(id) {
+  return `REQ-${String(id).padStart(3, '0')}`
+}
+
+function textoItem(item) {
+  const unidade = UNIDADES[item.unidade] ?? item.unidade
+
+  return `${item.insumo_nome} · ${formatarNumero(item.qtd_solicitada)} ${unidade}`
+}
+
+function formatarHora(valor) {
+  return new Date(valor).toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+// Iniciais do nome para o círculo do cabeçalho.
+function iniciais(nome = '') {
+  const partes = nome.trim().split(/\s+/).filter(Boolean)
+
+  if (partes.length === 0) return '?'
+
+  const primeira = partes[0][0]
+  const ultima = partes.length > 1 ? partes[partes.length - 1][0] : ''
+
+  return (primeira + ultima).toUpperCase()
+}
+
 function DashboardInstrutor() {
-  const pedidosPrioritarios = [
-    {
-      material: 'PLA Branco 1 kg',
-      codigo: 'REQ-012',
-      aluno: 'João Pedro · Projeto integrador'
-    },
-    {
-      material: 'Placa MDF 3 mm · 5 un.',
-      codigo: 'REQ-013',
-      aluno: 'Higor Cardoso · Protótipo de mobiliário'
+  const { usuario } = usePerfil()
+
+  // Tudo que a tela mostra é calculado quando os dados chegam da API.
+  const [resumo, setResumo] = useState(null)
+  const [erroCarga, setErroCarga] = useState('')
+
+  useEffect(() => {
+    let ativo = true
+
+    Promise.all([
+      api('/equipamentos'),
+      api('/reservas'),
+      api('/requisicoes'),
+      api('/inventario')
+    ])
+      .then(([equipamentos, reservas, pedidos, insumos]) => {
+        if (!ativo) return
+
+        const agora = Date.now()
+        const hojeTexto = new Date(agora).toDateString()
+
+        const confirmadas = reservas.filter(r => r.status === 'confirmada')
+
+        const hoje = confirmadas.filter(
+          r => new Date(r.inicio).toDateString() === hojeTexto
+        )
+
+        const emAndamento = confirmadas.filter(
+          r => Date.parse(r.inicio) <= agora && agora < Date.parse(r.fim)
+        )
+
+        const pendentes = pedidos
+          .filter(p => p.status === 'pendente')
+          .sort((a, b) => Date.parse(a.criado_em) - Date.parse(b.criado_em))
+
+        const criticos = insumos.filter(
+          i => Number(i.quantidade_livre) <= Number(i.estoque_minimo)
+        )
+
+        const proxima = [...emAndamento].sort(
+          (a, b) => Date.parse(a.fim) - Date.parse(b.fim)
+        )[0]
+
+        setResumo({
+          pendentes: pendentes.length,
+          reservasHoje: hoje.length,
+          emAndamento: emAndamento.length,
+          alunosHoje: new Set(hoje.map(r => r.usuario_id)).size,
+          criticos: criticos.length,
+          maquinasEmUso: new Set(emAndamento.map(r => r.equipamento_id)).size,
+          totalMaquinas: equipamentos.filter(e => e.status !== 'inativo')
+            .length,
+          proximaLiberacao: proxima
+            ? `${proxima.equipamento_nome} - ${formatarHora(proxima.fim)}`
+            : 'Nenhuma agora',
+          prioritarios: pendentes.slice(0, 2).map(pedido => {
+            const itens = pedido.itens ?? []
+
+            return {
+              codigo: codigoPedido(pedido.id),
+              material:
+                itens.length === 1
+                  ? textoItem(itens[0])
+                  : `${itens.length} materiais`,
+              aluno: `${pedido.solicitante} · ${pedido.projeto}`
+            }
+          })
+        })
+        setErroCarga('')
+      })
+      .catch(err => {
+        if (ativo) setErroCarga(err.message)
+      })
+
+    return () => {
+      ativo = false
     }
-  ]
+  }, [])
+
+  const carregando = resumo === null
+  const numero = valor => (carregando ? '–' : valor)
+  const pedidosPrioritarios = resumo?.prioritarios ?? []
 
   const acoesGestao = [
     {
       icone: 'prancheta',
       titulo: 'Analisar pedidos',
-      descricao: '2 aguardando decisão',
+      descricao: `${numero(resumo?.pendentes)} aguardando decisão`,
       destino: '/pedidos'
     },
     {
@@ -31,7 +145,7 @@ function DashboardInstrutor() {
     {
       icone: 'pacote',
       titulo: 'Ver estoque crítico',
-      descricao: '3 itens precisam de atenção',
+      descricao: `${numero(resumo?.criticos)} itens precisam de atenção`,
       destino: '/inventario?filtro=critico'
     }
   ]
@@ -59,9 +173,15 @@ function DashboardInstrutor() {
           aria-hidden="true"
           className="w-9 h-9 rounded-full bg-blue-100 text-blue-600 font-bold text-xs flex items-center justify-center"
         >
-          CR
+          {iniciais(usuario?.nome)}
         </div>
       </header>
+
+      {erroCarga && (
+        <p role="alert" className="text-xs text-red-600 font-medium">
+          Não foi possível carregar os dados: {erroCarga}
+        </p>
+      )}
 
       {/* Banner principal */}
       <div className="bg-[#1b437c] text-white p-6 rounded-2xl flex justify-between items-center gap-4 shadow-xs">
@@ -71,7 +191,9 @@ function DashboardInstrutor() {
           </h2>
 
           <p className="text-xs text-blue-100">
-            Existem pedidos para analisar e 3 materiais em nível crítico. As máquinas estão operando sem conflitos de agenda.
+            {carregando
+              ? 'Carregando o resumo do laboratório...'
+              : `${resumo.pendentes} pedido(s) para analisar e ${resumo.criticos} material(is) em nível crítico.`}
           </p>
         </div>
 
@@ -97,7 +219,7 @@ function DashboardInstrutor() {
 
           <div>
             <span className="text-2xl font-bold text-slate-900 block leading-none mb-1">
-              2
+              {numero(resumo?.pendentes)}
             </span>
 
             <h2 className="text-xs font-bold text-slate-800 group-hover:text-blue-600 transition">
@@ -121,7 +243,7 @@ function DashboardInstrutor() {
 
           <div>
             <span className="text-2xl font-bold text-slate-900 block leading-none mb-1">
-              12
+              {numero(resumo?.reservasHoje)}
             </span>
 
             <h2 className="text-xs font-bold text-slate-800 group-hover:text-blue-600 transition">
@@ -129,7 +251,7 @@ function DashboardInstrutor() {
             </h2>
 
             <p className="text-[11px] text-slate-500">
-              3 em andamento
+              {numero(resumo?.emAndamento)} em andamento
             </p>
           </div>
         </Link>
@@ -144,15 +266,15 @@ function DashboardInstrutor() {
 
           <div>
             <span className="text-2xl font-bold text-slate-900 block leading-none mb-1">
-              28
+              {numero(resumo?.alunosHoje)}
             </span>
 
             <h2 className="text-xs font-bold text-slate-800">
-              Alunos ativos
+              Usuários hoje
             </h2>
 
             <p className="text-[11px] text-slate-500">
-              Em 6 projetos
+              Com reserva confirmada
             </p>
           </div>
         </div>
@@ -168,7 +290,7 @@ function DashboardInstrutor() {
 
           <div>
             <span className="text-2xl font-bold text-slate-900 block leading-none mb-1">
-              3
+              {numero(resumo?.criticos)}
             </span>
 
             <h2 className="text-xs font-bold text-slate-800 group-hover:text-rose-600 transition">
@@ -212,6 +334,12 @@ function DashboardInstrutor() {
           </div>
 
           <div id="listaPedidosPrioritarios" className="space-y-3">
+            {!carregando && pedidosPrioritarios.length === 0 && (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                Nenhum pedido aguardando decisão.
+              </p>
+            )}
+
             {pedidosPrioritarios.map((pedido) => (
               <div
                 key={pedido.codigo}
@@ -240,7 +368,7 @@ function DashboardInstrutor() {
                 </div>
 
                 <Link
-                  to={`/pedidos?id=${pedido.codigo}`}
+                  to="/pedidos"
                   aria-label={`Revisar pedido ${pedido.codigo}`}
                   className="px-4 py-1.5 text-xs font-medium text-blue-600 border border-blue-200 rounded-full hover:bg-blue-50 transition cursor-pointer"
                 >
@@ -276,7 +404,7 @@ function DashboardInstrutor() {
               </span>
 
               <span id="valorMaquinasEmUso" className="text-base font-bold text-slate-900">
-                3/7
+                {carregando ? '–' : `${resumo.maquinasEmUso}/${resumo.totalMaquinas}`}
               </span>
             </div>
 
@@ -289,7 +417,7 @@ function DashboardInstrutor() {
               </span>
 
               <span id="valorProximaLiberacao" className="text-xs font-bold text-slate-800">
-                Ender 5 - 15:00
+                {numero(resumo?.proximaLiberacao)}
               </span>
             </div>
           </div>
