@@ -1,76 +1,139 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from '../api.js'
 import { usePerfil } from '../perfilcontext.jsx'
 import { Icone } from '../icones.jsx'
 
-const CATEGORIAS = {
-  impressoras: 'Impressoras 3D',
-  laser: 'Corte a laser',
-  eletronica: 'Eletrônica'
-}
-
-const EQUIPAMENTOS_INICIAIS = [
-  {
-    id: 1,
-    nome: 'Bambu Lab X1 Carbon',
-    categoria: 'impressoras',
-    limite: 4,
-    status: 'Livre'
-  },
-  {
-    id: 2,
-    nome: 'Ender 5 Plus',
-    categoria: 'impressoras',
-    limite: 4,
-    status: 'Em uso até 15h'
-  },
-  {
-    id: 3,
-    nome: 'Laser Cutter K40',
-    categoria: 'laser',
-    limite: 2,
-    status: 'Manutenção'
-  },
-  {
-    id: 4,
-    nome: 'Estação de Solda',
-    categoria: 'eletronica',
-    limite: 3,
-    status: 'Livre'
-  }
+// Sugestões que aparecem no campo de categoria (dá para digitar outra).
+const CATEGORIAS_SUGERIDAS = [
+  'Impressora 3D',
+  'Corte a laser',
+  'Eletrônica',
+  'CNC'
 ]
 
-function classeStatus(status) {
-  if (status === 'Livre') {
-    return 'text-emerald-700 bg-emerald-50'
+// Cores de cada situação do equipamento
+const ESTILOS_SITUACAO = {
+  livre: 'text-emerald-700 bg-emerald-50',
+  uso: 'text-amber-700 bg-amber-50',
+  manutencao: 'text-rose-700 bg-rose-50',
+  inativo: 'text-slate-600 bg-slate-100'
+}
+
+// Remove acentos e transforma o texto em minúsculas.
+function simplificarTexto(texto) {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+// Transforma um equipamento da API no formato usado na tela.
+// "Em uso" vem das reservas confirmadas que cobrem o momento atual.
+function prepararEquipamento(item, reservas, agora) {
+  let situacao = 'livre'
+  let rotulo = 'Livre'
+
+  if (item.status === 'inativo') {
+    situacao = 'inativo'
+    rotulo = 'Inativo'
+  } else if (item.status === 'manutencao') {
+    situacao = 'manutencao'
+    rotulo = 'Manutenção'
+  } else {
+    const reservaAtual = reservas.find(
+      reserva =>
+        reserva.equipamento_id === item.id &&
+        reserva.status === 'confirmada' &&
+        Date.parse(reserva.inicio) <= agora &&
+        agora < Date.parse(reserva.fim)
+    )
+
+    if (reservaAtual) {
+      const hora = new Date(reservaAtual.fim).toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+
+      situacao = 'uso'
+      rotulo = `Em uso até ${hora}`
+    }
   }
 
-  if (status === 'Manutenção') {
-    return 'text-rose-700 bg-rose-50'
-  }
+  const proxima = item.proxima_manutencao_em
 
-  return 'text-amber-700 bg-amber-50'
+  return {
+    id: item.id,
+    codigo: item.codigo,
+    nome: item.nome,
+    categoria: item.categoria,
+    situacao,
+    rotulo,
+    proximaManutencao: proxima
+      ? new Date(proxima).toLocaleDateString('pt-BR')
+      : '-',
+    manutencaoVencida: proxima ? Date.parse(proxima) < agora : false
+  }
 }
 
 export default function Equipamentos() {
   const { perfil } = usePerfil()
 
-  const [equipamentos, setEquipamentos] = useState(EQUIPAMENTOS_INICIAIS)
+  // Dados que vêm da API
+  const [equipamentos, setEquipamentos] = useState([])
+  const [carregando, setCarregando] = useState(true)
+  const [erroCarga, setErroCarga] = useState('')
 
+  // Muda de valor para pedir os dados de novo depois de cadastrar.
+  const [versao, setVersao] = useState(0)
+
+  // Busca e filtro
   const [busca, setBusca] = useState('')
   const [categoriaSelecionada, setCategoriaSelecionada] = useState('')
 
+  // Popup de cadastro
   const [modalAberto, setModalAberto] = useState(false)
-
+  const [novoCodigo, setNovoCodigo] = useState('')
   const [novoNome, setNovoNome] = useState('')
-  const [novaCategoria, setNovaCategoria] = useState('impressoras')
-  const [novoLimite, setNovoLimite] = useState('4')
-  const [novoStatus, setNovoStatus] = useState('Livre')
-
-  const [proximoId, setProximoId] = useState(5)
+  const [novaCategoria, setNovaCategoria] = useState('')
+  const [novoStatus, setNovoStatus] = useState('disponivel')
+  const [novoIntervalo, setNovoIntervalo] = useState('')
+  const [erroModal, setErroModal] = useState('')
+  const [enviando, setEnviando] = useState(false)
 
   // Guardam o botão que abre o popup e o primeiro campo dele.
   const botaoAbrirRef = useRef(null)
-  const campoNomeRef = useRef(null)
+  const campoCodigoRef = useRef(null)
+
+  // Busca os equipamentos reais quando a tela abre e depois de cadastrar.
+  useEffect(() => {
+    let ativo = true
+
+    Promise.all([
+      api('/equipamentos'),
+      // As reservas só servem para mostrar "Em uso": se falhar, a tela abre sem isso.
+      api('/reservas').catch(() => [])
+    ])
+      .then(([lista, reservas]) => {
+        if (!ativo) return
+
+        const agora = Date.now()
+
+        setEquipamentos(
+          lista.map(item => prepararEquipamento(item, reservas, agora))
+        )
+        setErroCarga('')
+      })
+      .catch(err => {
+        if (ativo) setErroCarga(err.message)
+      })
+      .finally(() => {
+        if (ativo) setCarregando(false)
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [versao])
 
   // Com o popup aberto: foca o primeiro campo e fecha com Esc.
   // Ao fechar, o foco volta para o botão que abriu.
@@ -79,7 +142,7 @@ export default function Equipamentos() {
 
     const botaoQueAbriu = botaoAbrirRef.current
 
-    campoNomeRef.current.focus()
+    campoCodigoRef.current.focus()
 
     function aoApertarTecla(event) {
       if (event.key === 'Escape') {
@@ -98,17 +161,24 @@ export default function Equipamentos() {
   const podeCadastrar =
     perfil === 'instrutor' || perfil === 'administrador'
 
-  const equipamentosFiltrados = equipamentos.filter((equipamento) => {
-    const textoBusca = busca.toLowerCase()
+  // Categorias que existem de verdade no banco.
+  const categorias = [
+    ...new Set(equipamentos.map(equipamento => equipamento.categoria))
+  ].sort((a, b) => a.localeCompare(b, 'pt-BR'))
 
-    const textoEquipamento = `
-      ${equipamento.nome}
-      ${CATEGORIAS[equipamento.categoria]}
-      ${equipamento.limite}
-      ${equipamento.status}
-    `.toLowerCase()
+  // Sugestões do campo de categoria do cadastro.
+  const sugestoesCategoria = [
+    ...new Set([...CATEGORIAS_SUGERIDAS, ...categorias])
+  ]
 
-    const correspondeBusca = textoEquipamento.includes(textoBusca)
+  const equipamentosFiltrados = equipamentos.filter(equipamento => {
+    const textoEquipamento = simplificarTexto(
+      `${equipamento.nome} ${equipamento.codigo} ${equipamento.categoria} ${equipamento.rotulo}`
+    )
+
+    const correspondeBusca = textoEquipamento.includes(
+      simplificarTexto(busca)
+    )
 
     const correspondeCategoria =
       categoriaSelecionada === '' ||
@@ -117,34 +187,48 @@ export default function Equipamentos() {
     return correspondeBusca && correspondeCategoria
   })
 
-  function cadastrarEquipamento(event) {
+  function abrirModal() {
+    setErroModal('')
+    setModalAberto(true)
+  }
+
+  function fecharModal() {
+    setModalAberto(false)
+    setErroModal('')
+  }
+
+  // Envia o novo equipamento para a API.
+  async function cadastrarEquipamento(event) {
     event.preventDefault()
 
-    const nome = novoNome.trim()
+    setErroModal('')
+    setEnviando(true)
 
-    if (!nome) return
+    try {
+      await api('/equipamentos', {
+        method: 'POST',
+        body: {
+          codigo: novoCodigo.trim(),
+          nome: novoNome.trim(),
+          categoria: novaCategoria.trim(),
+          status: novoStatus,
+          intervalo_manutencao_dias: novoIntervalo || undefined
+        }
+      })
 
-    const equipamento = {
-      id: proximoId,
-      nome,
-      categoria: novaCategoria,
-      limite: Number(novoLimite),
-      status: novoStatus
+      setNovoCodigo('')
+      setNovoNome('')
+      setNovaCategoria('')
+      setNovoStatus('disponivel')
+      setNovoIntervalo('')
+
+      setModalAberto(false)
+      setVersao(atual => atual + 1)
+    } catch (err) {
+      setErroModal(err.message)
+    } finally {
+      setEnviando(false)
     }
-
-    setEquipamentos((listaAtual) => [
-      ...listaAtual,
-      equipamento
-    ])
-
-    setProximoId((idAtual) => idAtual + 1)
-
-    setNovoNome('')
-    setNovaCategoria('impressoras')
-    setNovoLimite('4')
-    setNovoStatus('Livre')
-
-    setModalAberto(false)
   }
 
   return (
@@ -174,7 +258,7 @@ export default function Equipamentos() {
             <button
               type="button"
               ref={botaoAbrirRef}
-              onClick={() => setModalAberto(true)}
+              onClick={abrirModal}
               className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-xl flex items-center gap-2"
             >
               <Icone nome="mais" className="w-4 h-4" />
@@ -183,6 +267,16 @@ export default function Equipamentos() {
           </div>
         )}
       </header>
+
+      {/* Erro ao carregar os dados */}
+      {erroCarga && (
+        <p
+          role="alert"
+          className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-100 rounded-xl p-3"
+        >
+          Não foi possível carregar os equipamentos: {erroCarga}
+        </p>
+      )}
 
       {/* Busca e filtro */}
       <div
@@ -193,21 +287,24 @@ export default function Equipamentos() {
           type="search"
           aria-label="Buscar equipamento"
           value={busca}
-          onChange={(event) => setBusca(event.target.value)}
-          placeholder="Buscar por nome do equipamento..."
+          onChange={event => setBusca(event.target.value)}
+          placeholder="Buscar por nome ou código do equipamento..."
           className="flex-1 min-w-0 px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 placeholder:text-slate-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-600"
         />
 
         <select
           aria-label="Filtrar por categoria"
           value={categoriaSelecionada}
-          onChange={(event) => setCategoriaSelecionada(event.target.value)}
+          onChange={event => setCategoriaSelecionada(event.target.value)}
           className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-600"
         >
           <option value="">Todas as categorias</option>
-          <option value="impressoras">Impressoras 3D</option>
-          <option value="laser">Corte a laser</option>
-          <option value="eletronica">Eletrônica</option>
+
+          {categorias.map(categoria => (
+            <option key={categoria} value={categoria}>
+              {categoria}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -226,7 +323,7 @@ export default function Equipamentos() {
                 </th>
 
                 <th scope="col" className="py-4 px-6 text-center">
-                  Limite por dia
+                  Próxima manutenção
                 </th>
 
                 <th scope="col" className="py-4 px-6 text-right">
@@ -239,7 +336,23 @@ export default function Equipamentos() {
               id="listaEquipamentos"
               className="divide-y divide-slate-100"
             >
-              {equipamentosFiltrados.map((equipamento) => (
+              {carregando && (
+                <tr>
+                  <td colSpan={4} className="py-6 px-6 text-center text-slate-500">
+                    Carregando equipamentos...
+                  </td>
+                </tr>
+              )}
+
+              {!carregando && equipamentosFiltrados.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="py-6 px-6 text-center text-slate-500">
+                    Nenhum equipamento encontrado.
+                  </td>
+                </tr>
+              )}
+
+              {equipamentosFiltrados.map(equipamento => (
                 <tr
                   key={equipamento.id}
                   className="linha hover:bg-slate-50/50"
@@ -253,23 +366,40 @@ export default function Equipamentos() {
                         <Icone nome="impressora" className="w-4 h-4" />
                       </div>
 
-                      <span>{equipamento.nome}</span>
+                      <div className="flex flex-col">
+                        <span>{equipamento.nome}</span>
+
+                        <span className="text-[11px] font-normal text-slate-500">
+                          {equipamento.codigo}
+                        </span>
+                      </div>
                     </div>
                   </td>
 
                   <td className="py-4 px-6 text-center text-slate-500">
-                    {CATEGORIAS[equipamento.categoria]}
+                    {equipamento.categoria}
                   </td>
 
-                  <td className="py-4 px-6 text-center font-bold text-slate-800">
-                    {equipamento.limite} h
+                  <td
+                    className={`py-4 px-6 text-center font-bold ${
+                      equipamento.manutencaoVencida
+                        ? 'text-rose-700'
+                        : 'text-slate-800'
+                    }`}
+                  >
+                    {equipamento.proximaManutencao}
+                    {equipamento.manutencaoVencida && (
+                      <span className="block text-[10px] font-semibold">
+                        Vencida
+                      </span>
+                    )}
                   </td>
 
                   <td className="py-4 px-6 text-right">
                     <span
-                      className={`inline-block px-3 py-1 text-xs font-semibold rounded-full ${classeStatus(equipamento.status)}`}
+                      className={`inline-block px-3 py-1 text-xs font-semibold rounded-full ${ESTILOS_SITUACAO[equipamento.situacao]}`}
                     >
-                      {equipamento.status}
+                      {equipamento.rotulo}
                     </span>
                   </td>
                 </tr>
@@ -309,7 +439,7 @@ export default function Equipamentos() {
 
             <button
               type="button"
-              onClick={() => setModalAberto(false)}
+              onClick={fecharModal}
               className="text-slate-500 hover:text-slate-700 text-sm font-bold p-2"
               aria-label="Fechar"
             >
@@ -323,6 +453,56 @@ export default function Equipamentos() {
             className="flex flex-col gap-3"
           >
 
+            <div className="grid grid-cols-2 gap-2">
+
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="campoCodigo"
+                  className="text-xs font-semibold text-slate-700"
+                >
+                  Código
+                </label>
+
+                <input
+                  id="campoCodigo"
+                  ref={campoCodigoRef}
+                  type="text"
+                  value={novoCodigo}
+                  onChange={event => setNovoCodigo(event.target.value)}
+                  required
+                  placeholder="Ex.: IMP-001"
+                  className="w-full border border-slate-200 rounded-lg p-2 text-xs placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="campoCategoria"
+                  className="text-xs font-semibold text-slate-700"
+                >
+                  Categoria
+                </label>
+
+                <input
+                  id="campoCategoria"
+                  type="text"
+                  list="sugestoesCategoria"
+                  value={novaCategoria}
+                  onChange={event => setNovaCategoria(event.target.value)}
+                  required
+                  placeholder="Ex.: Impressora 3D"
+                  className="w-full border border-slate-200 rounded-lg p-2 text-xs placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-blue-600"
+                />
+
+                <datalist id="sugestoesCategoria">
+                  {sugestoesCategoria.map(sugestao => (
+                    <option key={sugestao} value={sugestao} />
+                  ))}
+                </datalist>
+              </div>
+
+            </div>
+
             <div className="flex flex-col gap-1">
               <label
                 htmlFor="campoNome"
@@ -333,10 +513,9 @@ export default function Equipamentos() {
 
               <input
                 id="campoNome"
-                ref={campoNomeRef}
                 type="text"
                 value={novoNome}
-                onChange={(event) => setNovoNome(event.target.value)}
+                onChange={event => setNovoNome(event.target.value)}
                 required
                 className="w-full border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
               />
@@ -346,68 +525,56 @@ export default function Equipamentos() {
 
               <div className="flex flex-col gap-1">
                 <label
-                  htmlFor="campoCategoria"
+                  htmlFor="campoStatus"
                   className="text-xs font-semibold text-slate-700"
                 >
-                  Categoria
+                  Status
                 </label>
 
                 <select
-                  id="campoCategoria"
-                  value={novaCategoria}
-                  onChange={(event) => setNovaCategoria(event.target.value)}
+                  id="campoStatus"
+                  value={novoStatus}
+                  onChange={event => setNovoStatus(event.target.value)}
                   className="w-full border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  <option value="impressoras">Impressoras 3D</option>
-                  <option value="laser">Corte a laser</option>
-                  <option value="eletronica">Eletrônica</option>
+                  <option value="disponivel">Disponível</option>
+                  <option value="manutencao">Manutenção</option>
+                  <option value="inativo">Inativo</option>
                 </select>
               </div>
 
               <div className="flex flex-col gap-1">
                 <label
-                  htmlFor="campoLimite"
+                  htmlFor="campoIntervalo"
                   className="text-xs font-semibold text-slate-700"
                 >
-                  Limite por dia (h)
+                  Manutenção a cada (dias)
                 </label>
 
                 <input
-                  id="campoLimite"
+                  id="campoIntervalo"
                   type="number"
                   min="1"
-                  max="12"
-                  value={novoLimite}
-                  onChange={(event) => setNovoLimite(event.target.value)}
-                  required
-                  className="w-full border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                  step="1"
+                  value={novoIntervalo}
+                  onChange={event => setNovoIntervalo(event.target.value)}
+                  placeholder="Opcional"
+                  className="w-full border border-slate-200 rounded-lg p-2 text-xs placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
+
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor="campoStatus"
-                className="text-xs font-semibold text-slate-700"
-              >
-                Status
-              </label>
-
-              <select
-                id="campoStatus"
-                value={novoStatus}
-                onChange={(event) => setNovoStatus(event.target.value)}
-                className="w-full border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                <option value="Livre">Livre</option>
-                <option value="Manutenção">Manutenção</option>
-              </select>
-            </div>
+            {erroModal && (
+              <p role="alert" className="text-xs text-red-600 font-medium">
+                {erroModal}
+              </p>
+            )}
 
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setModalAberto(false)}
+                onClick={fecharModal}
                 className="px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 font-medium"
               >
                 Cancelar
@@ -415,9 +582,10 @@ export default function Equipamentos() {
 
               <button
                 type="submit"
-                className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+                disabled={enviando}
+                className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-60"
               >
-                Cadastrar
+                {enviando ? 'Cadastrando...' : 'Cadastrar'}
               </button>
             </div>
 

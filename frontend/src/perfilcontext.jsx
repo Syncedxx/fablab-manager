@@ -2,40 +2,51 @@ import { createContext, useContext, useState } from 'react'
 
 const PerfilContext = createContext(null)
 
-// Guarda o perfil do usuário e compartilha com as telas
+function lerSessao() {
+  try {
+    const salvo = localStorage.getItem('sessao')
+    return salvo ? JSON.parse(salvo) : null
+  } catch {
+    return null
+  }
+}
+
+// Guarda o token e o usuário logado e compartilha com as telas
 export function PerfilProvider({ children }) {
-  const [perfil, setPerfil] = useState(() => {
+  const [sessao, setSessao] = useState(lerSessao)
+
+  function entrar(token, usuario) {
+    const nova = { token, usuario }
     try {
-      return localStorage.getItem('perfil')
-    } catch (e) {
-      return null
+      localStorage.setItem('sessao', JSON.stringify(nova))
+    } catch  {
+      // localStorage indisponível: a sessão vale só até recarregar
     }
-  })
-
-  function entrar(perfilSelecionado) {
-    try {
-      localStorage.setItem('perfil', perfilSelecionado)
-    } catch (e) {}
-
-    setPerfil(perfilSelecionado)
+    setSessao(nova)
   }
 
   function sair() {
     try {
-      localStorage.removeItem('perfil')
-    } catch (e) {}
-
-    setPerfil(null)
+      localStorage.removeItem('sessao')
+    } catch {
+      // localStorage indisponível: a sessão vale só até recarregar
+    }
+    setSessao(null)
   }
 
-  return (
-    <PerfilContext.Provider value={{ perfil, entrar, sair }}>
-      {children}
-    </PerfilContext.Provider>
-  )
+  const valor = {
+    perfil: sessao?.usuario?.perfil ?? null,
+    usuario: sessao?.usuario ?? null,
+    token: sessao?.token ?? null,
+    entrar,
+    sair,
+  }
+
+  return <PerfilContext.Provider value={valor}>{children}</PerfilContext.Provider>
 }
 
 // Permite acessar o perfil nas telas e componentes
+// eslint-disable-next-line react-refresh/only-export-components
 export function usePerfil() {
   const contexto = useContext(PerfilContext)
 
@@ -45,4 +56,3 @@ export function usePerfil() {
 
   return contexto
 }
-

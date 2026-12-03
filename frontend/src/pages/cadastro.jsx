@@ -1,25 +1,60 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { usePerfil } from '../perfilcontext.jsx'
+import { api } from '../api.js'
 import { Icone } from '../icones.jsx'
 
 export default function Cadastro() {
-  const [perfilSelecionado, setPerfilSelecionado] = useState('aluno')
+  const [erro, setErro] = useState('')
+  const [carregando, setCarregando] = useState(false)
+
+  const { entrar } = usePerfil()
   const navigate = useNavigate()
 
-  function finalizarCadastro(ev) {
+  async function finalizarCadastro(ev) {
     ev.preventDefault()
+    setErro('')
 
+    // Lê os campos antes de qualquer espera (await)
     const dados = new FormData(ev.currentTarget)
 
+    const nome = dados.get('nome')
+    const email = dados.get('email')
     const senha = dados.get('senha')
     const confirmarSenha = dados.get('confirmar_senha')
 
     if (senha !== confirmarSenha) {
-      alert('As senhas não conferem.')
+      setErro('As senhas não conferem.')
       return
     }
 
-    navigate('/login')
+    if (senha.length < 8) {
+      setErro('A senha precisa ter pelo menos 8 caracteres.')
+      return
+    }
+
+    setCarregando(true)
+
+    try {
+      // O servidor sempre cria a conta como aluno
+      await api('/auth/cadastro', {
+        method: 'POST',
+        body: { nome, email, senha }
+      })
+
+      // Já entra no sistema com a conta recém-criada
+      const sessao = await api('/auth/login', {
+        method: 'POST',
+        body: { email, senha }
+      })
+
+      entrar(sessao.token, sessao.usuario)
+      navigate(`/dashboard-${sessao.usuario.perfil}`)
+    } catch (err) {
+      setErro(err.message)
+    } finally {
+      setCarregando(false)
+    }
   }
 
   return (
@@ -113,6 +148,10 @@ export default function Cadastro() {
               <p className="text-xs text-slate-500 mt-1">
                 Preencha seus dados para solicitar acesso ao laboratório.
               </p>
+
+              <p className="text-xs text-slate-500 mt-1">
+                Contas de professor e administrador são criadas pela coordenação.
+              </p>
             </div>
 
             {/* Formulário */}
@@ -121,50 +160,6 @@ export default function Cadastro() {
               className="space-y-4"
               onSubmit={finalizarCadastro}
             >
-
-              <fieldset>
-                <legend className="titulo-opcao text-xs font-semibold text-slate-700 mb-2">
-                  Perfil de acesso
-                </legend>
-
-                <div className="campos-perfil relative grid grid-cols-2 gap-1.5 bg-slate-200/80 p-1 rounded-xl">
-
-                  <input
-                    type="radio"
-                    id="aluno"
-                    name="tipo_usuario"
-                    value="aluno"
-                    checked={perfilSelecionado === 'aluno'}
-                    onChange={(ev) => setPerfilSelecionado(ev.target.value)}
-                    className="sr-only peer/aluno"
-                  />
-
-                  <label
-                    htmlFor="aluno"
-                    className="text-center py-2 text-xs font-semibold text-slate-600 rounded-lg cursor-pointer peer-checked/aluno:bg-blue-600 peer-checked/aluno:text-white peer-checked/aluno:shadow-sm peer-focus-visible/aluno:ring-2 peer-focus-visible/aluno:ring-blue-900 peer-focus-visible/aluno:ring-offset-1 transition-all"
-                  >
-                    Aluno
-                  </label>
-
-                  <input
-                    type="radio"
-                    id="professor"
-                    name="tipo_usuario"
-                    value="professor"
-                    checked={perfilSelecionado === 'professor'}
-                    onChange={(ev) => setPerfilSelecionado(ev.target.value)}
-                    className="sr-only peer/prof"
-                  />
-
-                  <label
-                    htmlFor="professor"
-                    className="text-center py-2 text-xs font-semibold text-slate-600 rounded-lg cursor-pointer peer-checked/prof:bg-blue-600 peer-checked/prof:text-white peer-checked/prof:shadow-sm peer-focus-visible/prof:ring-2 peer-focus-visible/prof:ring-blue-900 peer-focus-visible/prof:ring-offset-1 transition-all"
-                  >
-                    Professor
-                  </label>
-
-                </div>
-              </fieldset>
 
               <div className="campos flex flex-col gap-1">
                 <label
@@ -209,7 +204,7 @@ export default function Cadastro() {
                   htmlFor="txtsenha"
                   className="text-xs font-semibold text-slate-700"
                 >
-                  Senha
+                  Senha (mínimo de 8 caracteres)
                 </label>
 
                 <input
@@ -218,6 +213,7 @@ export default function Cadastro() {
                   name="senha"
                   autoComplete="new-password"
                   required
+                  minLength={8}
                   placeholder="••••••••"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
                 />
@@ -242,11 +238,18 @@ export default function Cadastro() {
                 />
               </div>
 
+              {erro && (
+                <p role="alert" className="text-xs text-red-600 font-medium">
+                  {erro}
+                </p>
+              )}
+
               <button
                 type="submit"
-                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors shadow-sm cursor-pointer mt-4"
+                disabled={carregando}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors shadow-sm cursor-pointer mt-4 disabled:opacity-60"
               >
-                Finalizar cadastro
+                {carregando ? 'Criando conta...' : 'Finalizar cadastro'}
               </button>
 
             </form>

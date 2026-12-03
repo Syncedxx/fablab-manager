@@ -46,9 +46,13 @@ router.post('/login', async (req, res) => {
       [email.toLowerCase()]
     )
     const usuario = resultado.rows[0]
-    const senhaOk = usuario && (await bcrypt.compare(senha, usuario.senha_hash))
 
-    if (!senhaOk || !usuario.ativo) {
+    if (!usuario || !usuario.ativo) {
+      return res.status(401).json({ erro: 'E-mail ou senha incorretos.' })
+    }
+
+    const senhaOk = await bcrypt.compare(senha, usuario.senha_hash)
+    if (!senhaOk) {
       return res.status(401).json({ erro: 'E-mail ou senha incorretos.' })
     }
 
