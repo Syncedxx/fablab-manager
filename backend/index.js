@@ -1129,9 +1129,8 @@ app.post('/api/privacidade/incidentes', verificarToken, async (req, res) => {
 
 // INICIALIZAÇÃO DO SERVIDOR
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`Servidor FabLab Manager rodando na porta ${PORT}`);
-});
+if (process.env.NODE_ENV !== "production") {
+  app.listen(process.env.PORT || 3000, () => console.log("Rodando"));
+}
 
 module.exports = app;
